@@ -182,20 +182,20 @@
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="so_in" title="Klik untuk filter: Item Masuk SO">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Item Masuk SO</small>
-                        <span class="fs-4 fw-bold text-warning">{{ number_format($totalStockopname) }}</span>
+                    <div class="stat-badge text-center" data-filter-type="so_in" title="Klik untuk filter: On Progress (Sedang Berjalan)">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">On Progress</small>
+                        <span class="fs-4 fw-bold text-warning">{{ number_format($totalProgress ?? 0) }}</span>
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="counted" title="Klik untuk filter: Selesai Dihitung">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Selesai Dihitung</small>
+                    <div class="stat-badge text-center" data-filter-type="counted" title="Klik untuk filter: Selesai SO (Sudah Kembali ke Rak)">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Selesai (Returned)</small>
                         <span class="fs-4 fw-bold text-success">{{ number_format($totalCounted) }}</span>
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="uncounted" title="Klik untuk filter: Belum Dihitung">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Belum Dihitung</small>
+                    <div class="stat-badge text-center" data-filter-type="uncounted" title="Klik untuk filter: Belum Masuk SO">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Waiting (Belum SO)</small>
                         <span class="fs-4 fw-bold text-warning-emphasis" style="color: #ffc107 !important;">{{ number_format($totalUncounted ?? 0) }}</span>
                     </div>
                 </div>
@@ -258,9 +258,10 @@
                         <div class="area-card-stat mt-1 pt-1 border-top">
                             <div class="d-flex justify-content-between text-muted" style="font-size:0.75rem;">
                                 <span>Part: <strong class="text-dark font-monospace">{{ number_format($card['total_part']) }}</strong></span>
-                                <span class="ms-1">Done: <strong class="text-success font-monospace">{{ number_format($card['total_returned']) }}</strong></span>
-                                <span class="ms-1">Wait: <strong class="text-warning font-monospace">{{ number_format($card['total_waiting'] ?? 0) }}</strong></span>
-                                <span class="ms-1">Aud: <strong class="text-info font-monospace">{{ number_format($card['total_audited']) }}</strong></span>
+                                <span class="ms-1" title="Sudah Selesai Dihitung">Done: <strong class="text-success font-monospace">{{ number_format($card['total_returned']) }}</strong></span>
+                                <span class="ms-1" title="Sedang Berjalan (Sudah Masuk SO tapi Belum Selesai)">Prog: <strong class="text-primary font-monospace">{{ number_format($card['total_progress'] ?? 0) }}</strong></span>
+                                <span class="ms-1" title="Belum Selesai Dihitung">Wait: <strong class="text-warning font-monospace">{{ number_format($card['total_waiting'] ?? 0) }}</strong></span>
+                                <span class="ms-1" title="Sudah Diaudit">Aud: <strong class="text-info font-monospace">{{ number_format($card['total_audited']) }}</strong></span>
                             </div>
                             <div class="progress mt-2" style="height: 4px;">
                                 <div class="progress-bar bg-success" role="progressbar" style="width: {{ $card['progress_pct'] }}%" aria-valuenow="{{ $card['progress_pct'] }}" aria-valuemin="0" aria-valuemax="100"></div>
@@ -405,6 +406,54 @@ $(document).ready(function() {
     const eventId = "{{ $event->id }}";
     let selectedAreaNo = null;
     let activeMetricFilter = null;
+
+    function updateExportExcelUrl() {
+        let baseUrl = "{{ route('parts.export-excel', $event->id) }}";
+
+        let params = new URLSearchParams();
+        if (selectedAreaNo !== null && selectedAreaNo !== '') {
+            params.append('area_no', selectedAreaNo);
+        }
+        if (activeMetricFilter !== null && activeMetricFilter !== '') {
+            params.append('active_metric', activeMetricFilter);
+        }
+
+        const quickRack = $('#quickSearchRack').val();
+        if (quickRack) params.append('quick_rack', quickRack);
+
+        const filterCourier = $('#filterCourier').val();
+        if (filterCourier) params.append('filter_courier', filterCourier);
+
+        const filterCount = $('#filterCount').val();
+        if (filterCount) params.append('filter_count', filterCount);
+
+        const filterMethod = $('#filterMethod').val();
+        if (filterMethod) params.append('filter_method', filterMethod);
+
+        const filterReturn = $('#filterReturn').val();
+        if (filterReturn) params.append('filter_return', filterReturn);
+
+        const filterAudit = $('#filterAudit').val();
+        if (filterAudit) params.append('filter_audit', filterAudit);
+
+        const filterNg = $('#filterStatusNg').val();
+        if (filterNg) params.append('filter_ng', filterNg);
+
+        const queryString = params.toString();
+        if (queryString) {
+            baseUrl += '?' + queryString;
+        }
+
+        let labelSuffix = '';
+        if (selectedAreaNo !== null && selectedAreaNo !== '') {
+            labelSuffix = ' (Area ' + selectedAreaNo + ')';
+        } else if (activeMetricFilter) {
+            labelSuffix = ' (' + activeMetricFilter.toUpperCase() + ')';
+        }
+
+        $('#btnExportExcel').html('<i class="fas fa-file-excel me-1"></i> Export Excel' + labelSuffix);
+        $('#btnExportExcel').attr('href', baseUrl);
+    }
 
     function buildDataUrl() {
         let url = "{{ route('parts.data', ['id' => $event->id]) }}";
@@ -594,6 +643,7 @@ $(document).ready(function() {
 
     $('#btnRefreshTable').on('click', function() {
         table.ajax.url(buildDataUrl()).load();
+        updateExportExcelUrl();
     });
 
     // Klik Card Area untuk filter list part
@@ -616,6 +666,7 @@ $(document).ready(function() {
         }
 
         table.ajax.url(buildDataUrl()).load();
+        updateExportExcelUrl();
 
         // Scroll smooth ke tabel
         $('html, body').animate({
@@ -630,6 +681,7 @@ $(document).ready(function() {
         $('#activeAreaBadge').addClass('d-none');
         $(this).addClass('d-none');
         table.ajax.url(buildDataUrl()).load();
+        updateExportExcelUrl();
     });
 
     // Filter Metric Cards (Klik Stat Badge)
@@ -643,6 +695,7 @@ $(document).ready(function() {
             $('.stat-badge').removeClass('active-filter');
             $(this).addClass('active-filter');
         }
+        updateExportExcelUrl();
         table.draw();
     });
 
@@ -651,17 +704,20 @@ $(document).ready(function() {
     $('#quickSearchRack').on('keyup input', function() {
         clearTimeout(quickRackTimer);
         quickRackTimer = setTimeout(function() {
+            updateExportExcelUrl();
             table.draw();
         }, 350);
     });
 
     $('#btnClearQuickRack').on('click', function() {
         $('#quickSearchRack').val('');
+        updateExportExcelUrl();
         table.draw();
     });
 
     // Custom filtering DataTables diproses di server via request AJAX
     $('#filterCourier, #filterCount, #filterMethod, #filterReturn, #filterAudit, #filterStatusNg').on('change', function() {
+        updateExportExcelUrl();
         table.draw();
     });
 
@@ -675,6 +731,7 @@ $(document).ready(function() {
         $('#filterReturn').val('');
         $('#filterAudit').val('');
         $('#filterStatusNg').val('');
+        updateExportExcelUrl();
         table.draw();
     });
 

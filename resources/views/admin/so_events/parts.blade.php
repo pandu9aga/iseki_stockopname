@@ -220,20 +220,20 @@
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="so_in" title="Klik untuk filter: Item Masuk SO">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Item Masuk SO</small>
-                        <span class="fs-4 fw-bold text-warning">{{ number_format($totalStockopname) }}</span>
+                    <div class="stat-badge text-center" data-filter-type="so_in" title="Klik untuk filter: On Progress (Sedang Berjalan)">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">On Progress</small>
+                        <span class="fs-4 fw-bold text-warning">{{ number_format($totalProgress ?? 0) }}</span>
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="counted" title="Klik untuk filter: Selesai Dihitung">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Selesai Dihitung</small>
+                    <div class="stat-badge text-center" data-filter-type="counted" title="Klik untuk filter: Selesai SO (Sudah Kembali ke Rak)">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Selesai (Returned)</small>
                         <span class="fs-4 fw-bold text-success">{{ number_format($totalCounted) }}</span>
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="uncounted" title="Klik untuk filter: Belum Dihitung">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Belum Dihitung</small>
+                    <div class="stat-badge text-center" data-filter-type="uncounted" title="Klik untuk filter: Belum Masuk SO">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Waiting (Belum SO)</small>
                         <span class="fs-4 fw-bold text-warning-emphasis" style="color: #ffc107 !important;">{{ number_format($totalUncounted ?? 0) }}</span>
                     </div>
                 </div>
@@ -296,9 +296,10 @@
                         <div class="area-card-stat mt-1 pt-1 border-top">
                             <div class="d-flex justify-content-between text-muted" style="font-size:0.75rem;">
                                 <span>Part: <strong class="text-dark font-monospace">{{ number_format($card['total_part']) }}</strong></span>
-                                <span class="ms-1">Done: <strong class="text-success font-monospace">{{ number_format($card['total_returned']) }}</strong></span>
-                                <span class="ms-1">Wait: <strong class="text-warning font-monospace">{{ number_format($card['total_waiting'] ?? 0) }}</strong></span>
-                                <span class="ms-1">Aud: <strong class="text-info font-monospace">{{ number_format($card['total_audited']) }}</strong></span>
+                                <span class="ms-1" title="Sudah Selesai Dihitung">Done: <strong class="text-success font-monospace">{{ number_format($card['total_returned']) }}</strong></span>
+                                <span class="ms-1" title="Sedang Berjalan (Sudah Masuk SO tapi Belum Selesai)">Prog: <strong class="text-primary font-monospace">{{ number_format($card['total_progress'] ?? 0) }}</strong></span>
+                                <span class="ms-1" title="Belum Selesai Dihitung">Wait: <strong class="text-warning font-monospace">{{ number_format($card['total_waiting'] ?? 0) }}</strong></span>
+                                <span class="ms-1" title="Sudah Diaudit">Aud: <strong class="text-info font-monospace">{{ number_format($card['total_audited']) }}</strong></span>
                             </div>
                             <div class="progress mt-2" style="height: 4px;">
                                 <div class="progress-bar bg-success" role="progressbar" style="width: {{ $card['progress_pct'] }}%" aria-valuenow="{{ $card['progress_pct'] }}" aria-valuemin="0" aria-valuemax="100"></div>
@@ -728,7 +729,37 @@
 
 @section('script')
 <script src="{{ asset('assets/js/plugin/datatables/datatables.min.js') }}"></script>
+<script src="{{ asset('assets/js/plugin/sweetalert/sweetalert.min.js') }}"></script>
 <script>
+// Kompatibilitas Swal v2 wrapper jika memanggil Swal.fire
+if (typeof Swal === 'undefined' && typeof swal !== 'undefined') {
+    window.Swal = {
+        fire: function(opts) {
+            if (typeof opts === 'string') {
+                return swal(arguments[0], arguments[1], arguments[2]);
+            }
+            const title = opts.title || '';
+            const text = opts.text || (opts.html ? $('<div>').html(opts.html).text() : '');
+            const type = opts.icon || opts.type || null;
+            const hasCancel = opts.showCancelButton || false;
+
+            return swal({
+                title: title,
+                text: text,
+                icon: type,
+                type: type,
+                buttons: hasCancel ? {
+                    cancel: { visible: true, text: opts.cancelButtonText || 'Batal', className: 'btn btn-secondary' },
+                    confirm: { text: $('<div>').html(opts.confirmButtonText || 'OK').text().trim(), className: 'btn btn-primary' }
+                } : true
+            }).then(function(val) {
+                return { isConfirmed: !!val };
+            });
+        },
+        showLoading: function() {},
+        close: function() { swal.close(); }
+    };
+}
 $(document).ready(function() {
     let selectedAreaNo = null;
     let activeMetricFilter = null;
@@ -736,15 +767,51 @@ $(document).ready(function() {
     function updateExportExcelUrl() {
         let baseUrl = "{{ route('parts.export-excel', $event->id) }}";
         let postingUrl = "{{ route('parts.export-posting', $event->id) }}";
+
+        let params = new URLSearchParams();
         if (selectedAreaNo !== null && selectedAreaNo !== '') {
-            baseUrl += "?area_no=" + encodeURIComponent(selectedAreaNo);
-            postingUrl += "?area_no=" + encodeURIComponent(selectedAreaNo);
-            $('#btnExportExcel').html('<i class="fas fa-file-excel me-1"></i> Export Excel (Area ' + selectedAreaNo + ')');
-            $('#btnExportPosting').html('<i class="fas fa-clipboard-check me-1"></i> List Posting (Area ' + selectedAreaNo + ')');
-        } else {
-            $('#btnExportExcel').html('<i class="fas fa-file-excel me-1"></i> Export Excel');
-            $('#btnExportPosting').html('<i class="fas fa-clipboard-check me-1"></i> List Posting');
+            params.append('area_no', selectedAreaNo);
         }
+        if (activeMetricFilter !== null && activeMetricFilter !== '') {
+            params.append('active_metric', activeMetricFilter);
+        }
+
+        const quickRack = $('#quickSearchRack').val();
+        if (quickRack) params.append('quick_rack', quickRack);
+
+        const filterCourier = $('#filterCourier').val();
+        if (filterCourier) params.append('filter_courier', filterCourier);
+
+        const filterCount = $('#filterCount').val();
+        if (filterCount) params.append('filter_count', filterCount);
+
+        const filterMethod = $('#filterMethod').val();
+        if (filterMethod) params.append('filter_method', filterMethod);
+
+        const filterReturn = $('#filterReturn').val();
+        if (filterReturn) params.append('filter_return', filterReturn);
+
+        const filterAudit = $('#filterAudit').val();
+        if (filterAudit) params.append('filter_audit', filterAudit);
+
+        const filterNg = $('#filterStatusNg').val();
+        if (filterNg) params.append('filter_ng', filterNg);
+
+        const queryString = params.toString();
+        if (queryString) {
+            baseUrl += '?' + queryString;
+            postingUrl += '?' + queryString;
+        }
+
+        let labelSuffix = '';
+        if (selectedAreaNo !== null && selectedAreaNo !== '') {
+            labelSuffix = ' (Area ' + selectedAreaNo + ')';
+        } else if (activeMetricFilter) {
+            labelSuffix = ' (' + activeMetricFilter.toUpperCase() + ')';
+        }
+
+        $('#btnExportExcel').html('<i class="fas fa-file-excel me-1"></i> Export Excel' + labelSuffix);
+        $('#btnExportPosting').html('<i class="fas fa-clipboard-check me-1"></i> List Posting' + labelSuffix);
         $('#btnExportExcel').attr('href', baseUrl);
         $('#btnExportPosting').attr('href', postingUrl);
     }
@@ -1037,6 +1104,7 @@ $(document).ready(function() {
             $('.stat-badge').removeClass('active-filter');
             $(this).addClass('active-filter');
         }
+        updateExportExcelUrl();
         table.draw();
     });
 
@@ -1045,17 +1113,20 @@ $(document).ready(function() {
     $('#quickSearchRack').on('keyup input', function() {
         clearTimeout(quickRackTimer);
         quickRackTimer = setTimeout(function() {
+            updateExportExcelUrl();
             table.draw();
         }, 350);
     });
 
     $('#btnClearQuickRack').on('click', function() {
         $('#quickSearchRack').val('');
+        updateExportExcelUrl();
         table.draw();
     });
 
     // Custom filtering DataTables diproses di server via request AJAX
     $('#filterCourier, #filterCount, #filterMethod, #filterReturn, #filterAudit, #filterStatusNg').on('change', function() {
+        updateExportExcelUrl();
         table.draw();
     });
 
@@ -1069,6 +1140,7 @@ $(document).ready(function() {
         $('#filterReturn').val('');
         $('#filterAudit').val('');
         $('#filterStatusNg').val('');
+        updateExportExcelUrl();
         table.draw();
     });
 

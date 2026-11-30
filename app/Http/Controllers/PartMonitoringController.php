@@ -56,10 +56,22 @@ class PartMonitoringController extends Controller
 
         // Summary statistics untuk event ini
         $totalStockopname = SoItem::where('so_event_id', $event->id)->count();
+        // Total part on progress (sudah masuk SO tapi BELUM RETURNED ke rak)
+        $totalProgress = SoItem::where('so_event_id', $event->id)
+            ->where('current_step', '!=', 'RETURNED')
+            ->whereNull('returned_at')
+            ->count();
         $totalReadyToCount = SoItem::where('so_event_id', $event->id)->where('current_step', 'READY_TO_COUNT')->count();
-        $totalCounted = SoItem::where('so_event_id', $event->id)->whereIn('current_step', ['READY_TO_RETURN', 'RETURNED'])->count();
-        // Total part yang belum selesai dihitung (total snapshot part event dikurangi total yang sudah selesai dihitung)
-        $totalUncounted = max(0, (int)$event->parts_count - (int)$totalCounted);
+        // Total selesai (sudah kembali ke rak)
+        $totalCounted = SoItem::where('so_event_id', $event->id)
+            ->where(function ($q) {
+                $q->where('current_step', 'RETURNED')
+                  ->orWhereNotNull('returned_at');
+            })
+            ->count();
+        // Total part yang belum disentuh (total snapshot dikurangi total SO items yang ada di snapshot)
+        // Diselaraskan: Waiting = max(0, totalPart - (totalCounted + totalProgress))
+        $totalUncounted = max(0, (int)$event->parts_count - (int)($totalCounted + $totalProgress));
         
         // Total part/rak-loc unik yang diaudit (bukan jumlah baris riwayat audit)
         $totalAudited = AuditorRecord::where('so_event_id', $event->id)
@@ -101,6 +113,7 @@ class PartMonitoringController extends Controller
             'event',
             'events',
             'totalStockopname',
+            'totalProgress',
             'totalReadyToCount',
             'totalCounted',
             'totalUncounted',
@@ -806,9 +819,13 @@ class PartMonitoringController extends Controller
             $rowsCollection = $rowsCollection->filter(function ($row) use ($activeMetric, $filterCourier, $filterCount, $filterMethod, $filterReturn, $filterAudit, $filterNg) {
                 // Metric Badge Card Filter
                 if ($activeMetric) {
-                    if ($activeMetric === 'so_in' && empty($row['has_courier']) && empty($row['so_item_id'])) return false;
-                    if ($activeMetric === 'counted' && empty($row['has_count'])) return false;
-                    if ($activeMetric === 'uncounted' && !empty($row['has_count'])) return false;
+                    if ($activeMetric === 'so_in') {
+                        // On Progress: sudah ada aktivitas / SO item tapi BELUM RETURN
+                        if (empty($row['has_courier']) && empty($row['so_item_id'])) return false;
+                        if (!empty($row['has_return'])) return false;
+                    }
+                    if ($activeMetric === 'counted' && empty($row['has_return'])) return false; // Selesai SO (sudah di-return)
+                    if ($activeMetric === 'uncounted' && (!empty($row['has_courier']) || !empty($row['so_item_id']))) return false; // Belum disentuh sama sekali
                     if ($activeMetric === 'ng' && empty($row['is_ng'])) return false;
                     if ($activeMetric === 'audited' && empty($row['has_audit'])) return false;
                     if ($activeMetric === 'audit_ng' && (empty($row['has_audit']) || empty($row['is_audit_ng']))) return false;
@@ -1319,9 +1336,18 @@ class PartMonitoringController extends Controller
             return [];
         }
 
-        // Ambil SO items yang sudah sampai RETURNED
+        // 1. Ambil SO items yang sudah tuntas siklusnya kembali ke rak (RETURNED)
         $returnedSoItems = SoItem::where('so_event_id', $eventId)
-            ->where('current_step', 'RETURNED')
+            ->where(function ($q) {
+                $q->where('current_step', 'RETURNED')
+                  ->orWhereNotNull('returned_at');
+            })
+            ->get();
+
+        // 2. Ambil SO items yang sedang dalam proses (COURIER_PICKED, READY_TO_COUNT, POS1_DONE, MISMATCH_NG, READY_TO_RETURN) tapi BELUM RETURNED
+        $progressSoItems = SoItem::where('so_event_id', $eventId)
+            ->where('current_step', '!=', 'RETURNED')
+            ->whereNull('returned_at')
             ->get();
 
         // Index returned items by tracking & combo part+rack
@@ -1338,6 +1364,22 @@ class PartMonitoringController extends Controller
 
             $prKey = strtoupper(trim($rsi->code_part)) . '###' . strtoupper(trim($rsi->rack_no));
             $returnedByPartRack[$prKey][] = $rsi;
+        }
+
+        // Index progress items by tracking & combo part+rack
+        $progressByTracking = [];
+        $progressByCombo = [];
+        $progressByPartRack = [];
+        foreach ($progressSoItems as $psi) {
+            if ($psi->tracking_code) {
+                $progressByTracking[$psi->tracking_code] = true;
+            }
+            $loc = ($psi->area ?? '-') . '-' . ($psi->cell ?? '-');
+            $k = strtoupper(trim($psi->code_part)) . '###' . strtoupper(trim($psi->rack_no)) . '###' . strtoupper(trim($loc));
+            $progressByCombo[$k] = true;
+
+            $prKey = strtoupper(trim($psi->code_part)) . '###' . strtoupper(trim($psi->rack_no));
+            $progressByPartRack[$prKey][] = $psi;
         }
 
         // Ambil data audit fisik
@@ -1418,7 +1460,8 @@ class PartMonitoringController extends Controller
 
         foreach ($groups as $groupKeyArea => $items) {
             $totalPart = count($items);
-            $totalReturned = 0;
+            $totalCountedArea = 0;
+            $totalProgressArea = 0;
             $totalAudited = 0;
             $letters = [];
 
@@ -1437,7 +1480,7 @@ class PartMonitoringController extends Controller
                     'cell' => strtoupper(trim((string)$p->cell)),
                 ];
 
-                // Cek returned & tandai so item yang sudah masuk area target
+                // Cek apakah part ini sudah selesai tuntas siklusnya kembali ke rak (RETURNED)
                 $isReturned = false;
                 if (isset($returnedByTracking[$trackingCode])) {
                     $isReturned = true;
@@ -1450,8 +1493,25 @@ class PartMonitoringController extends Controller
                     }
                 }
 
+                // Cek apakah part ini sedang berjalan / on progress (sudah masuk SO tapi BELUM RETURNED)
+                $isProgress = false;
+                if (!$isReturned) {
+                    if (isset($progressByTracking[$trackingCode])) {
+                        $isProgress = true;
+                    } elseif (isset($progressByCombo[$comboKey])) {
+                        $isProgress = true;
+                    } elseif (isset($progressByPartRack[$partRackKey])) {
+                        $isProgress = true;
+                        foreach ($progressByPartRack[$partRackKey] as $matchedItem) {
+                            $mappedSoItemIds[$matchedItem->id] = true;
+                        }
+                    }
+                }
+
                 if ($isReturned) {
-                    $totalReturned++;
+                    $totalCountedArea++;
+                } elseif ($isProgress) {
+                    $totalProgressArea++;
                 }
 
                 // Cek audited
@@ -1463,17 +1523,19 @@ class PartMonitoringController extends Controller
 
             $cardTitle = $hasAnyAreaNo ? "Area {$groupKeyArea}" : "Area {$groupKeyArea}";
             $cardBadgeLetter = $hasAnyAreaNo ? implode(', ', array_keys($letters)) : '';
-            $totalWaiting = max(0, $totalPart - $totalReturned);
+            // Waiting: part yang belum disentuh kurir sama sekali
+            $totalWaiting = max(0, $totalPart - ($totalCountedArea + $totalProgressArea));
 
             $cards[] = [
                 'area_no'        => $groupKeyArea,
                 'card_title'     => $cardTitle,
                 'letters'        => $cardBadgeLetter,
                 'total_part'     => $totalPart,
-                'total_returned' => $totalReturned,
-                'total_waiting'  => $totalWaiting,
+                'total_returned' => $totalCountedArea,  // Selesai tuntas (RETURNED)
+                'total_progress' => $totalProgressArea, // On Progress (sedang proses SO, termasuk READY_TO_RETURN)
+                'total_waiting'  => $totalWaiting,      // Belum disentuh kurir
                 'total_audited'  => $totalAudited,
-                'progress_pct'   => $totalPart > 0 ? round(($totalReturned / $totalPart) * 100) : 0,
+                'progress_pct'   => $totalPart > 0 ? round(($totalCountedArea / $totalPart) * 100) : 0,
                 'is_extra'       => false,
                 'is_letter_mode' => !$hasAnyAreaNo,
             ];
@@ -1518,24 +1580,28 @@ class PartMonitoringController extends Controller
         if (!empty($extraItems)) {
             $extraTotal = count($extraItems);
             $extraReturned = 0;
+            $extraProgress = 0;
             $extraAudited = 0;
 
             foreach ($extraItems as $ei) {
-                if ($ei->current_step === 'RETURNED' || $ei->returned_at) {
+                if ($ei->current_step === 'RETURNED' || $ei->returned_at !== null) {
                     $extraReturned++;
+                } else {
+                    $extraProgress++;
                 }
                 if (isset($auditedBySoItemId[$ei->id]) || ($ei->tracking_code && isset($auditedTracking[strtoupper(trim($ei->tracking_code))]))) {
                     $extraAudited++;
                 }
             }
 
-            $extraWaiting = max(0, $extraTotal - $extraReturned);
+            $extraWaiting = max(0, $extraTotal - ($extraReturned + $extraProgress));
 
             $cards[] = [
                 'area_no'        => 'TAMBAHAN',
                 'letters'        => 'Di Luar List',
                 'total_part'     => $extraTotal,
                 'total_returned' => $extraReturned,
+                'total_progress' => $extraProgress,
                 'total_waiting'  => $extraWaiting,
                 'total_audited'  => $extraAudited,
                 'progress_pct'   => $extraTotal > 0 ? round(($extraReturned / $extraTotal) * 100) : 0,
@@ -1582,7 +1648,15 @@ class PartMonitoringController extends Controller
     public function exportPartsExcel(Request $request, $id)
     {
         $event = SoEvent::findOrFail($id);
-        $areaNoFilter = $request->query('area_no');
+        $areaNoFilter   = $request->query('area_no');
+        $activeMetric   = $request->query('active_metric');
+        $quickRack      = $request->query('quick_rack');
+        $filterCourier  = $request->query('filter_courier');
+        $filterCount    = $request->query('filter_count');
+        $filterMethod   = $request->query('filter_method');
+        $filterReturn   = $request->query('filter_return');
+        $filterAudit    = $request->query('filter_audit');
+        $filterNg       = $request->query('filter_ng');
 
         // Ambil data snapshot parts dari tabel so_event_parts berdasarkan eventId
         $partsQuery = SoEventPart::where('so_event_id', $event->id);
@@ -1602,6 +1676,12 @@ class PartMonitoringController extends Controller
                 // Jika filter TAMBAHAN, jangan ambil snapshot part sama sekali
                 $partsQuery->whereRaw('1 = 0');
             }
+        }
+
+        // Filter Quick Search Rak jika ada
+        if (!empty($quickRack)) {
+            $rackClean = trim($quickRack);
+            $partsQuery->where('rack_no', $rackClean);
         }
 
         $snapshotParts = $partsQuery->orderBy('rack_no', 'asc')->get();
@@ -1794,6 +1874,10 @@ class PartMonitoringController extends Controller
         if ($areaNoFilter === null || $areaNoFilter === '' || $areaNoFilter === 'TAMBAHAN') {
             foreach ($soItems as $extraSo) {
                 if (!isset($mappedSoItemIds[$extraSo->id])) {
+                    if (!empty($quickRack) && strtoupper(trim($extraSo->rack_no)) !== strtoupper(trim($quickRack))) {
+                        continue;
+                    }
+
                     $extraAudits = [];
                     if (isset($auditorMap['SOITEM###' . $extraSo->id])) {
                         $extraAudits = $auditorMap['SOITEM###' . $extraSo->id];
@@ -1820,6 +1904,56 @@ class PartMonitoringController extends Controller
             }
         }
 
+        // Terapkan filter proses & active metric ke exportRows (jika aktif)
+        if ($activeMetric || $filterCourier || $filterCount || $filterMethod || $filterReturn || $filterAudit || $filterNg) {
+            $exportRows = array_values(array_filter($exportRows, function ($row) use ($activeMetric, $filterCourier, $filterCount, $filterMethod, $filterReturn, $filterAudit, $filterNg) {
+                // Metric Badge Card Filter
+                if ($activeMetric) {
+                    if ($activeMetric === 'so_in') {
+                        // On Progress: sudah ada aktivitas / SO item tapi BELUM RETURN
+                        if (empty($row['has_courier']) && empty($row['has_so_item'])) return false;
+                        if (!empty($row['has_return'])) return false;
+                    }
+                    if ($activeMetric === 'counted' && empty($row['has_return'])) return false; // Selesai SO (sudah di-return)
+                    if ($activeMetric === 'uncounted' && (!empty($row['has_courier']) || !empty($row['has_so_item']))) return false; // Belum disentuh sama sekali
+                    if ($activeMetric === 'ng' && empty($row['is_ng'])) return false;
+                    if ($activeMetric === 'audited' && empty($row['has_audit'])) return false;
+                    if ($activeMetric === 'audit_ng' && (empty($row['has_audit']) || empty($row['is_audit_ng']))) return false;
+                }
+
+                // 1. Kurir
+                if ($filterCourier === 'done' && empty($row['has_courier'])) return false;
+                if ($filterCourier === 'undone' && !empty($row['has_courier'])) return false;
+
+                // 2. Hitung (Scale/Manual)
+                if ($filterCount === 'done' && empty($row['has_count'])) return false;
+                if ($filterCount === 'undone' && !empty($row['has_count'])) return false;
+
+                // 3. Return
+                if ($filterReturn === 'done' && empty($row['has_return'])) return false;
+                if ($filterReturn === 'undone' && !empty($row['has_return'])) return false;
+
+                // 4. Audit
+                if ($filterAudit === 'done' && empty($row['has_audit'])) return false;
+                if ($filterAudit === 'undone' && !empty($row['has_audit'])) return false;
+                if ($filterAudit === 'ng' && (empty($row['has_audit']) || empty($row['is_audit_ng']))) return false;
+                if ($filterAudit === 'ok' && (empty($row['has_audit']) || !empty($row['is_audit_ng']))) return false;
+
+                // 5. Filter NG vs OK
+                if ($filterNg === 'ng' && empty($row['is_ng'])) return false;
+                if ($filterNg === 'ok' && (empty($row['has_count']) || !empty($row['is_ng']))) return false;
+
+                // 6. Filter Metode Hitung
+                if ($filterMethod) {
+                    $proc = strtoupper($row['process_type'] ?? '');
+                    if ($filterMethod === 'manual' && !str_contains($proc, 'MANUAL')) return false;
+                    if ($filterMethod === 'scale' && !str_contains($proc, 'SCALE')) return false;
+                }
+
+                return true;
+            }));
+        }
+
         // Bangun Spreadsheet Excel
         $spreadsheet = new Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
@@ -1829,7 +1963,18 @@ class PartMonitoringController extends Controller
         $sheet->setShowGridLines(true);
 
         // Judul & Info Event
-        $filterInfo = ($areaNoFilter !== null && $areaNoFilter !== '') ? ' [Filter Area: ' . $areaNoFilter . ']' : ' [Semua Area]';
+        $filterParts = [];
+        if ($areaNoFilter !== null && $areaNoFilter !== '') $filterParts[] = 'Area: ' . $areaNoFilter;
+        if ($activeMetric) $filterParts[] = 'Status: ' . strtoupper($activeMetric);
+        if ($filterCourier) $filterParts[] = 'Kurir: ' . strtoupper($filterCourier);
+        if ($filterCount) $filterParts[] = 'Hitung: ' . strtoupper($filterCount);
+        if ($filterMethod) $filterParts[] = 'Metode: ' . strtoupper($filterMethod);
+        if ($filterReturn) $filterParts[] = 'Return: ' . strtoupper($filterReturn);
+        if ($filterAudit) $filterParts[] = 'Audit: ' . strtoupper($filterAudit);
+        if ($filterNg) $filterParts[] = 'NG: ' . strtoupper($filterNg);
+        if (!empty($quickRack)) $filterParts[] = 'Rak: ' . $quickRack;
+
+        $filterInfo = !empty($filterParts) ? ' [Filter: ' . implode(', ', $filterParts) . ']' : ' [Semua Data]';
         $sheet->setCellValue('A1', 'LAPORAN HASIL MONITORING STOCK OPNAME' . $filterInfo);
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(14)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('1B2A47'));
 
@@ -2125,26 +2270,32 @@ class PartMonitoringController extends Controller
             $rawSatuan = ($matchedSnap && !empty($matchedSnap->satuan)) ? strtoupper(trim($matchedSnap->satuan)) : 'PCS/SET';
             $satuan = ($rawSatuan === 'PCS') ? 'PCS/SET' : $rawSatuan;
 
-            // Kumpulkan semua nama PIC penghitung (Pos 1, Pos 2, Timbangan)
-            $pics = [];
-            if ($so->histories && $so->histories->isNotEmpty()) {
-                foreach ($so->histories as $h) {
-                    if (in_array($h->count_type, ['POS1', 'POS2', 'SCALE'], true) && $h->member_nik) {
-                        $name = $getEmpName($h->member_nik);
-                        if (!in_array($name, $pics, true)) {
-                            $pics[] = $name;
-                        }
-                    }
-                }
-            }
+            // Kumpulkan nama PIC penghitung: PIC 1 (Pos 1 / Operator Timbang 1), PIC 2 (Pos 2 / Operator Timbang 2)
+            $pic1 = '-';
+            $pic2 = '-';
+
             if ($so->process_type === 'SCALE') {
                 if ($so->scale_user_nik) {
-                    $name1 = $getEmpName($so->scale_user_nik);
-                    if (!in_array($name1, $pics, true)) $pics[] = $name1;
+                    $pic1 = $getEmpName($so->scale_user_nik);
                 }
                 if ($so->scale_partner_nik) {
-                    $name2 = $getEmpName($so->scale_partner_nik);
-                    if (!in_array($name2, $pics, true)) $pics[] = $name2;
+                    $pic2 = $getEmpName($so->scale_partner_nik);
+                }
+            }
+
+            if ($so->histories && $so->histories->isNotEmpty()) {
+                foreach ($so->histories as $h) {
+                    if ($h->count_type === 'POS1' && $h->member_nik && $pic1 === '-') {
+                        $pic1 = $getEmpName($h->member_nik);
+                    } elseif ($h->count_type === 'POS2' && $h->member_nik && $pic2 === '-') {
+                        $pic2 = $getEmpName($h->member_nik);
+                    } elseif ($h->count_type === 'SCALE' && $h->member_nik) {
+                        if ($pic1 === '-') {
+                            $pic1 = $getEmpName($h->member_nik);
+                        } elseif ($pic2 === '-' && $getEmpName($h->member_nik) !== $pic1) {
+                            $pic2 = $getEmpName($h->member_nik);
+                        }
+                    }
                 }
             }
 
@@ -2155,9 +2306,19 @@ class PartMonitoringController extends Controller
                 'location'         => $location,
                 'qty'              => (int)$so->final_count,
                 'satuan'           => $satuan,
-                'pic'              => !empty($pics) ? implode(', ', $pics) : '-',
+                'pic1'             => $pic1,
+                'pic2'             => $pic2,
             ];
         }
+
+        // Urutkan list berdasarkan kolom Zone (natural asc) lalu Location (natural asc)
+        usort($postingRows, function ($a, $b) {
+            $cmpZone = strnatcasecmp((string)$a['zone'], (string)$b['zone']);
+            if ($cmpZone !== 0) {
+                return $cmpZone;
+            }
+            return strnatcasecmp((string)$a['location'], (string)$b['location']);
+        });
 
         // Bangun Spreadsheet List Posting
         $spreadsheet = new Spreadsheet();
@@ -2186,15 +2347,16 @@ class PartMonitoringController extends Controller
             'E' => 'Location',
             'F' => 'QTY',
             'G' => 'Satuan',
-            'H' => 'PIC',
+            'H' => 'PIC 1',
+            'I' => 'PIC 2',
         ];
 
         foreach ($headers as $col => $title) {
             $sheet->setCellValue($col . '5', $title);
         }
 
-        // Styling Baris Header (A5:H5)
-        $headerRange = 'A5:H5';
+        // Styling Baris Header (A5:I5)
+        $headerRange = 'A5:I5';
         $sheet->getStyle($headerRange)->getFont()->setBold(true)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FFFFFF'));
         $sheet->getStyle($headerRange)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FF1B2A47');
         $sheet->getStyle($headerRange)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER)->setHorizontal(Alignment::HORIZONTAL_CENTER);
@@ -2217,15 +2379,16 @@ class PartMonitoringController extends Controller
                 // Satuan
                 $sheet->setCellValue('G' . $currentRow, $row['satuan']);
 
-                // PIC
-                $sheet->setCellValue('H' . $currentRow, $row['pic']);
+                // PIC 1 & PIC 2
+                $sheet->setCellValue('H' . $currentRow, $row['pic1']);
+                $sheet->setCellValue('I' . $currentRow, $row['pic2']);
 
                 $currentRow++;
             }
             $lastDataRow = $currentRow - 1;
 
             // Border tipis seluruh sel tabel data
-            $sheet->getStyle('A5:H' . $lastDataRow)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF000000'));
+            $sheet->getStyle('A5:I' . $lastDataRow)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF000000'));
 
             // Alignment kolom data
             $sheet->getStyle('A6:A' . $lastDataRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
@@ -2233,21 +2396,21 @@ class PartMonitoringController extends Controller
             $sheet->getStyle('D6:E' . $lastDataRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
             $sheet->getStyle('F6:F' . $lastDataRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
             $sheet->getStyle('G6:G' . $lastDataRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
-            $sheet->getStyle('H6:H' . $lastDataRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+            $sheet->getStyle('H6:I' . $lastDataRow)->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
 
             // Wrap text dan vertical center untuk semua data
-            $sheet->getStyle('A6:H' . $lastDataRow)->getAlignment()->setWrapText(true);
-            $sheet->getStyle('A6:H' . $lastDataRow)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
+            $sheet->getStyle('A6:I' . $lastDataRow)->getAlignment()->setWrapText(true);
+            $sheet->getStyle('A6:I' . $lastDataRow)->getAlignment()->setVertical(Alignment::VERTICAL_CENTER);
 
             // Auto filter pada rentang tabel yang memiliki data
-            $sheet->setAutoFilter('A5:H' . $lastDataRow);
+            $sheet->setAutoFilter('A5:I' . $lastDataRow);
         } else {
             // Jika belum ada part yang terhitung / OK
             $sheet->setCellValue('A6', 'Belum ada part yang selesai dihitung dan berstatus OK.');
-            $sheet->mergeCells('A6:H6');
-            $sheet->getStyle('A6:H6')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
-            $sheet->getStyle('A6:H6')->getFont()->setItalic(true)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF888888'));
-            $sheet->getStyle('A5:H6')->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF000000'));
+            $sheet->mergeCells('A6:I6');
+            $sheet->getStyle('A6:I6')->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+            $sheet->getStyle('A6:I6')->getFont()->setItalic(true)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF888888'));
+            $sheet->getStyle('A5:I6')->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN)->setColor(new \PhpOffice\PhpSpreadsheet\Style\Color('FF000000'));
             $sheet->getRowDimension(6)->setRowHeight(28);
         }
 
@@ -2260,7 +2423,8 @@ class PartMonitoringController extends Controller
             'E' => 16,  // Location
             'F' => 12,  // QTY
             'G' => 10,  // Satuan
-            'H' => 28,  // PIC
+            'H' => 22,  // PIC 1
+            'I' => 22,  // PIC 2
         ];
 
         foreach ($columnWidths as $col => $w) {
@@ -2407,8 +2571,18 @@ class PartMonitoringController extends Controller
         $auditQtys = [];
         $auditPics = [];
         $auditTimes = [];
+        $hasAudit = false;
+        $isAuditNg = false;
+
         if (!empty($audits)) {
+            $hasAudit = true;
             foreach ($audits as $idx => $a) {
+                if ($a->audit_status === 'NG') {
+                    $isAuditNg = true;
+                } elseif ($soItem && $soItem->final_count !== null && (int)$a->audited_count !== (int)$soItem->final_count) {
+                    $isAuditNg = true;
+                }
+
                 $aTime = $a->created_at ? $a->created_at->format('d/m/Y H:i') : '-';
                 $aName = $a->auditor_name ?: 'Auditor';
                 $auditQtys[] = (string)$a->audited_count;
@@ -2418,11 +2592,39 @@ class PartMonitoringController extends Controller
             }
         }
 
+        $hasCourier = false;
+        $hasCount = false;
+        $hasReturn = false;
+        $isNg = false;
+        $processType = '-';
+
+        if ($soItem) {
+            $hasCourier = !empty($soItem->courier_nik) || in_array($soItem->current_step, ['COURIER_PICKED', 'READY_TO_COUNT', 'POS1_DONE', 'MISMATCH_NG', 'COUNTED', 'READY_TO_RETURN', 'RETURNED']);
+            $hasCount = in_array($soItem->current_step, ['READY_TO_RETURN', 'RETURNED', 'COUNTED']) || $soItem->final_count !== null || ($soItem->histories && $soItem->histories->isNotEmpty());
+            $hasReturn = $soItem->current_step === 'RETURNED' || !empty($soItem->returned_at);
+            $isNg = $soItem->current_step === 'MISMATCH_NG';
+            if ($soItem->histories) {
+                foreach ($soItem->histories as $h) {
+                    if ($h->status === 'NG') $isNg = true;
+                }
+            }
+            $processType = $soItem->process_type ?: ($soItem->scaleRounds && $soItem->scaleRounds->isNotEmpty() ? 'SCALE' : 'MANUAL');
+        }
+
         return [
             'rack_no'       => $rackNo,
             'cell_display'  => $cellDisplay,
             'item_code'     => $itemCode,
             'part_name'     => $partName,
+            // Flags untuk filter
+            'has_so_item'   => $soItem ? true : false,
+            'has_courier'   => $hasCourier,
+            'has_count'     => $hasCount,
+            'has_return'    => $hasReturn,
+            'has_audit'     => $hasAudit,
+            'is_ng'         => $isNg,
+            'is_audit_ng'   => $isAuditNg,
+            'process_type'  => $processType,
             // Pos 1
             'pos1_qty'      => !empty($pos1Qtys) ? implode("\n", $pos1Qtys) : '-',
             'pos1_pic'      => !empty($pos1Pics) ? implode("\n", $pos1Pics) : '-',
