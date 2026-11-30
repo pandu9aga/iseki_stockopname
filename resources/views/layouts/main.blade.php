@@ -166,6 +166,25 @@
                                 <p>Timer & Lead Time SO</p>
                             </a>
                         </li>
+                        {{-- Menu Data Analisis SO --}}
+                        <li class="nav-item {{ request()->routeIs('admin.analytics.charts') ? 'active' : '' }}">
+                            <a href="{{ route('admin.analytics.charts') }}">
+                                <i class="fas fa-chart-line"></i>
+                                <p>Grafik Analisis SO</p>
+                            </a>
+                        </li>
+                        <li class="nav-item {{ request()->routeIs('admin.analytics.bottleneck*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.analytics.bottleneck') }}">
+                                <i class="fas fa-hourglass-half"></i>
+                                <p>Analisis Bottleneck</p>
+                            </a>
+                        </li>
+                        <li class="nav-item {{ request()->routeIs('admin.analytics.productivity*') ? 'active' : '' }}">
+                            <a href="{{ route('admin.analytics.productivity') }}">
+                                <i class="fas fa-user-check"></i>
+                                <p>Kinerja & Produktivitas</p>
+                            </a>
+                        </li>
                         {{-- Fase 2B: Master Timbangan --}}
                         <li class="nav-item {{ request()->routeIs('admin.scales.*') ? 'active' : '' }}">
                             <a href="{{ route('admin.scales.index') }}">
@@ -506,6 +525,7 @@
     </div>
 
     @yield('script')
+    @yield('scripts')
 
     <script>
         var recordModalEl = document.getElementById('recordModal');

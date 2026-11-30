@@ -220,9 +220,9 @@
                     </div>
                 </div>
                 <div class="col">
-                    <div class="stat-badge text-center" data-filter-type="so_in" title="Klik untuk filter: Item Masuk SO">
-                        <small class="text-white-50 d-block" style="font-size:0.75rem;">Item Masuk SO</small>
-                        <span class="fs-4 fw-bold text-warning"><?php echo e(number_format($totalStockopname)); ?></span>
+                    <div class="stat-badge text-center" data-filter-type="so_in" title="Klik untuk filter: On Progress (Sedang Berjalan)">
+                        <small class="text-white-50 d-block" style="font-size:0.75rem;">On Progress</small>
+                        <span class="fs-4 fw-bold text-warning"><?php echo e(number_format($totalProgress ?? 0)); ?></span>
                     </div>
                 </div>
                 <div class="col">
@@ -297,9 +297,10 @@
                         <div class="area-card-stat mt-1 pt-1 border-top">
                             <div class="d-flex justify-content-between text-muted" style="font-size:0.75rem;">
                                 <span>Part: <strong class="text-dark font-monospace"><?php echo e(number_format($card['total_part'])); ?></strong></span>
-                                <span class="ms-1">Done: <strong class="text-success font-monospace"><?php echo e(number_format($card['total_returned'])); ?></strong></span>
-                                <span class="ms-1">Wait: <strong class="text-warning font-monospace"><?php echo e(number_format($card['total_waiting'] ?? 0)); ?></strong></span>
-                                <span class="ms-1">Aud: <strong class="text-info font-monospace"><?php echo e(number_format($card['total_audited'])); ?></strong></span>
+                                <span class="ms-1" title="Sudah Selesai Dihitung">Done: <strong class="text-success font-monospace"><?php echo e(number_format($card['total_returned'])); ?></strong></span>
+                                <span class="ms-1" title="Sedang Berjalan (Sudah Masuk SO tapi Belum Selesai)">Prog: <strong class="text-primary font-monospace"><?php echo e(number_format($card['total_progress'] ?? 0)); ?></strong></span>
+                                <span class="ms-1" title="Belum Selesai Dihitung">Wait: <strong class="text-warning font-monospace"><?php echo e(number_format($card['total_waiting'] ?? 0)); ?></strong></span>
+                                <span class="ms-1" title="Sudah Diaudit">Aud: <strong class="text-info font-monospace"><?php echo e(number_format($card['total_audited'])); ?></strong></span>
                             </div>
                             <div class="progress mt-2" style="height: 4px;">
                                 <div class="progress-bar bg-success" role="progressbar" style="width: <?php echo e($card['progress_pct']); ?>%" aria-valuenow="<?php echo e($card['progress_pct']); ?>" aria-valuemin="0" aria-valuemax="100"></div>
@@ -729,7 +730,37 @@
 
 <?php $__env->startSection('script'); ?>
 <script src="<?php echo e(asset('assets/js/plugin/datatables/datatables.min.js')); ?>"></script>
+<script src="<?php echo e(asset('assets/js/plugin/sweetalert/sweetalert.min.js')); ?>"></script>
 <script>
+// Kompatibilitas Swal v2 wrapper jika memanggil Swal.fire
+if (typeof Swal === 'undefined' && typeof swal !== 'undefined') {
+    window.Swal = {
+        fire: function(opts) {
+            if (typeof opts === 'string') {
+                return swal(arguments[0], arguments[1], arguments[2]);
+            }
+            const title = opts.title || '';
+            const text = opts.text || (opts.html ? $('<div>').html(opts.html).text() : '');
+            const type = opts.icon || opts.type || null;
+            const hasCancel = opts.showCancelButton || false;
+
+            return swal({
+                title: title,
+                text: text,
+                icon: type,
+                type: type,
+                buttons: hasCancel ? {
+                    cancel: { visible: true, text: opts.cancelButtonText || 'Batal', className: 'btn btn-secondary' },
+                    confirm: { text: $('<div>').html(opts.confirmButtonText || 'OK').text().trim(), className: 'btn btn-primary' }
+                } : true
+            }).then(function(val) {
+                return { isConfirmed: !!val };
+            });
+        },
+        showLoading: function() {},
+        close: function() { swal.close(); }
+    };
+}
 $(document).ready(function() {
     let selectedAreaNo = null;
     let activeMetricFilter = null;

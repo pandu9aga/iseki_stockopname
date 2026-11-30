@@ -169,6 +169,8 @@
                             </a>
                         </li>
                         
+                        
+                        
                         <li class="nav-item <?php echo e(request()->routeIs('admin.scales.*') ? 'active' : ''); ?>">
                             <a href="<?php echo e(route('admin.scales.index')); ?>">
                                 <i class="fas fa-balance-scale"></i>
@@ -517,6 +519,7 @@
     </div>
 
     <?php echo $__env->yieldContent('script'); ?>
+    <?php echo $__env->yieldContent('scripts'); ?>
 
     <script>
         var recordModalEl = document.getElementById('recordModal');

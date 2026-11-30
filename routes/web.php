@@ -18,6 +18,7 @@ use App\Http\Controllers\RoleSelectionController;
 use App\Http\Controllers\ScaleController;
 use App\Http\Controllers\SoEventController;
 use App\Http\Controllers\SoTimerController;
+use App\Http\Controllers\SoAnalyticsController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', [AuthController::class, 'showLogin'])->name('login');
@@ -159,6 +160,12 @@ Route::middleware('auth:admin')->group(function () {
     Route::get('/admin/timers',                                  [SoTimerController::class, 'index'])->name('admin.timers.index');
     Route::get('/admin/timers/{id}',                             [SoTimerController::class, 'showEventTimer'])->name('admin.timers.show');
     Route::get('/admin/timers/{id}/data',                        [SoTimerController::class, 'timerData'])->name('admin.timers.data');
+
+    // ── Modul Data Analisis SO (Grafik, Bottleneck, Produktivitas) ──
+    Route::get('/admin/analytics/charts/{id?}',                  [SoAnalyticsController::class, 'charts'])->name('admin.analytics.charts');
+    Route::get('/admin/analytics/bottleneck/{id?}',              [SoAnalyticsController::class, 'bottleneck'])->name('admin.analytics.bottleneck');
+    Route::get('/admin/analytics/bottleneck-data/{id}',          [SoAnalyticsController::class, 'bottleneckData'])->name('admin.analytics.bottleneck-data');
+    Route::get('/admin/analytics/productivity/{id?}',            [SoAnalyticsController::class, 'productivity'])->name('admin.analytics.productivity');
 });
 
 Route::middleware('auth:auditor')->group(function () {
