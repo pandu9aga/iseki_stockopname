@@ -814,10 +814,21 @@ class SoEventController extends Controller
         $events = SoEvent::orderBy('id', 'desc')->get();
 
         $totalStockopname = \App\Models\SoItem::where('so_event_id', $event->id)->count();
+        // Total part on progress (sudah masuk SO tapi BELUM RETURNED ke rak)
+        $totalProgress = \App\Models\SoItem::where('so_event_id', $event->id)
+            ->where('current_step', '!=', 'RETURNED')
+            ->whereNull('returned_at')
+            ->count();
         $totalReadyToCount = \App\Models\SoItem::where('so_event_id', $event->id)->where('current_step', 'READY_TO_COUNT')->count();
-        $totalCounted = \App\Models\SoItem::where('so_event_id', $event->id)->whereIn('current_step', ['READY_TO_RETURN', 'RETURNED'])->count();
-        // Total part yang belum selesai dihitung (total snapshot part event dikurangi total yang sudah selesai dihitung)
-        $totalUncounted = max(0, (int)$event->parts_count - (int)$totalCounted);
+        // Total selesai (sudah kembali ke rak)
+        $totalCounted = \App\Models\SoItem::where('so_event_id', $event->id)
+            ->where(function ($q) {
+                $q->where('current_step', 'RETURNED')
+                  ->orWhereNotNull('returned_at');
+            })
+            ->count();
+        // Total part yang belum disentuh (total snapshot dikurangi total SO items)
+        $totalUncounted = max(0, (int)$event->parts_count - (int)($totalCounted + $totalProgress));
         
         // Total part/rak-loc unik yang diaudit (bukan jumlah baris riwayat audit)
         $totalAudited = \App\Models\AuditorRecord::where('so_event_id', $event->id)
@@ -859,6 +870,7 @@ class SoEventController extends Controller
             'event',
             'events',
             'totalStockopname',
+            'totalProgress',
             'totalReadyToCount',
             'totalCounted',
             'totalUncounted',

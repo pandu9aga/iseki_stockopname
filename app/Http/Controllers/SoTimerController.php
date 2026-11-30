@@ -129,7 +129,7 @@ class SoTimerController extends Controller
 
             if (isset($lastCourierTime[$nik])) {
                 $prevTime = $lastCourierTime[$nik];
-                $diffSec = abs($currTime->diffInSeconds($prevTime));
+                $diffSec = $this->calculateWorkingSeconds($prevTime, $currTime);
                 $courierDeltaMap[$cItem->id] = [
                     'delta_seconds' => $diffSec,
                     'prev_time'     => $prevTime,
@@ -163,7 +163,7 @@ class SoTimerController extends Controller
 
             if (isset($lastReturnTime[$nik])) {
                 $prevTime = $lastReturnTime[$nik];
-                $diffSec = abs($currTime->diffInSeconds($prevTime));
+                $diffSec = $this->calculateWorkingSeconds($prevTime, $currTime);
                 $returnDeltaMap[$rItem->id] = [
                     'delta_seconds' => $diffSec,
                     'prev_time'     => $prevTime,
@@ -212,7 +212,7 @@ class SoTimerController extends Controller
 
             if (isset($lastCountTime[$nik])) {
                 $prevTime = $lastCountTime[$nik];
-                $diffSec = abs($currTime->diffInSeconds($prevTime));
+                $diffSec = $this->calculateWorkingSeconds($prevTime, $currTime);
                 $countDeltaMap[$soId][] = [
                     'delta_seconds' => $diffSec,
                     'count_type'    => $hData['count_type'],
@@ -415,11 +415,11 @@ class SoTimerController extends Controller
 
                 // 4. Total Siklus Part (Dari Scan Kurir sampai Return Rak)
                 if ($soItem->courier_at && $soItem->returned_at) {
-                    $rowCycleSec = abs($soItem->returned_at->diffInSeconds($soItem->courier_at));
+                    $rowCycleSec = $this->calculateWorkingSeconds($soItem->courier_at, $soItem->returned_at);
                     $durText = $this->formatDuration($rowCycleSec);
                     $rowCycleHtml = "<span class='badge bg-success-subtle text-success border border-success font-monospace timer-badge px-1 py-1'><i class='fas fa-check-double me-1'></i>{$durText}</span>";
                 } elseif ($soItem->courier_at) {
-                    $rowCycleSec = abs(now()->diffInSeconds($soItem->courier_at));
+                    $rowCycleSec = $this->calculateWorkingSeconds($soItem->courier_at, now());
                     $durText = $this->formatDuration($rowCycleSec);
                     $rowCycleHtml = "<span class='badge bg-warning-subtle text-warning border border-warning font-monospace timer-badge px-1 py-1'><i class='fas fa-spinner fa-spin me-1'></i>{$durText}</span>";
                 }
@@ -533,7 +533,7 @@ class SoTimerController extends Controller
             $nik = $item->courier_nik;
             $curr = $item->courier_at;
             if (isset($lastCourierTime[$nik])) {
-                $courierDeltas[] = abs($curr->diffInSeconds($lastCourierTime[$nik]));
+                $courierDeltas[] = $this->calculateWorkingSeconds($lastCourierTime[$nik], $curr);
             }
             $lastCourierTime[$nik] = $curr;
         }
@@ -557,7 +557,7 @@ class SoTimerController extends Controller
                 $nik = $h->member_nik;
                 $curr = $h->created_at;
                 if (isset($lastTimes[$nik])) {
-                    $deltas[] = abs($curr->diffInSeconds($lastTimes[$nik]));
+                    $deltas[] = $this->calculateWorkingSeconds($lastTimes[$nik], $curr);
                 }
                 $lastTimes[$nik] = $curr;
             }
@@ -581,7 +581,7 @@ class SoTimerController extends Controller
             $nik = $item->return_nik;
             $curr = $item->returned_at;
             if (isset($lastReturnTime[$nik])) {
-                $returnDeltas[] = abs($curr->diffInSeconds($lastReturnTime[$nik]));
+                $returnDeltas[] = $this->calculateWorkingSeconds($lastReturnTime[$nik], $curr);
             }
             $lastReturnTime[$nik] = $curr;
         }
@@ -589,7 +589,7 @@ class SoTimerController extends Controller
 
         // 4. Rata-rata Siklus Part (Courier -> Return)
         $completedCycles = $soItems->filter(fn($i) => !empty($i->courier_at) && !empty($i->returned_at))
-            ->map(fn($i) => abs($i->returned_at->diffInSeconds($i->courier_at)))
+            ->map(fn($i) => $this->calculateWorkingSeconds($i->courier_at, $i->returned_at))
             ->toArray();
         $avgCycleSec = !empty($completedCycles) ? round(array_sum($completedCycles) / count($completedCycles)) : null;
 
@@ -620,5 +620,83 @@ class SoTimerController extends Controller
         $hours = floor($minutes / 60);
         $remMinutes = $minutes % 60;
         return $remMinutes > 0 ? "{$hours} j {$remMinutes} mnt" : "{$hours} j";
+    }
+
+    /**
+     * Dapatkan rentang jam kerja aktif berdasarkan hari (Senin - Kamis vs Jumat)
+     * Jam kerja:
+     * Senin - Kamis: 07:30 - 10:00, 10:10 - 12:00, 12:40 - 15:00, 15:10 - 16:30
+     * Jumat        : 07:30 - 10:00, 10:10 - 11:50, 13:00 - 15:00, 15:10 - 17:00
+     */
+    protected function getWorkingWindows(\Carbon\Carbon $date): array
+    {
+        $day = $date->dayOfWeekIso; // 1 (Senin) - 7 (Minggu)
+
+        // Akhir pekan (Sabtu & Minggu libur kerja)
+        if ($day > 5) {
+            return [];
+        }
+
+        if ($day === 5) {
+            // Hari Jumat
+            return [
+                ['07:30:00', '10:00:00'],
+                ['10:10:00', '11:50:00'],
+                ['13:00:00', '15:00:00'],
+                ['15:10:00', '17:00:00'],
+            ];
+        }
+
+        // Senin s/d Kamis
+        return [
+            ['07:30:00', '10:00:00'],
+            ['10:10:00', '12:00:00'],
+            ['12:40:00', '15:00:00'],
+            ['15:10:00', '16:30:00'],
+        ];
+    }
+
+    /**
+     * Hitung total detik kerja aktif antara dua waktu (mengabaikan jam istirahat & jam di luar kerja/malam)
+     */
+    protected function calculateWorkingSeconds($startTime, $endTime): int
+    {
+        if (!$startTime || !$endTime) {
+            return 0;
+        }
+
+        $start = $startTime instanceof \Carbon\Carbon ? $startTime->copy() : \Carbon\Carbon::parse($startTime);
+        $end   = $endTime instanceof \Carbon\Carbon ? $endTime->copy() : \Carbon\Carbon::parse($endTime);
+
+        if ($start->gt($end)) {
+            $temp = $start;
+            $start = $end;
+            $end = $temp;
+        }
+
+        $totalWorkingSeconds = 0;
+        $currentDay = $start->copy()->startOfDay();
+        $endDay = $end->copy()->startOfDay();
+
+        while ($currentDay->lte($endDay)) {
+            $windows = $this->getWorkingWindows($currentDay);
+
+            foreach ($windows as $window) {
+                $winStart = \Carbon\Carbon::parse($currentDay->format('Y-m-d') . ' ' . $window[0]);
+                $winEnd   = \Carbon\Carbon::parse($currentDay->format('Y-m-d') . ' ' . $window[1]);
+
+                // Cari irisan waktu [start, end] dengan window kerja [winStart, winEnd]
+                $overlapStart = $start->gt($winStart) ? $start : $winStart;
+                $overlapEnd   = $end->lt($winEnd) ? $end : $winEnd;
+
+                if ($overlapStart->lt($overlapEnd)) {
+                    $totalWorkingSeconds += abs($overlapEnd->diffInSeconds($overlapStart));
+                }
+            }
+
+            $currentDay->addDay();
+        }
+
+        return $totalWorkingSeconds;
     }
 }

@@ -89,7 +89,7 @@
                         <i class="fas fa-stopwatch text-warning me-2"></i> Timer & Lead Time: {{ $event->event_name }}
                     </h3>
                     <p class="mb-0 text-white-50 small">
-                        Perhitungan durasi antar scan tugas berurutan oleh user/petugas yang sama
+                        Perhitungan durasi kerja bersih (otomatis mengabaikan jam istirahat & jam di luar kerja/pulang)
                     </p>
                 </div>
                 <div class="d-flex gap-2 flex-wrap">
@@ -212,6 +212,8 @@
                             <div class="d-flex justify-content-between text-muted" style="font-size:0.7rem;">
                                 <span>Part: <strong class="text-dark font-monospace">{{ number_format($card['total_part']) }}</strong></span>
                                 <span class="ms-1">Done: <strong class="text-success font-monospace">{{ number_format($card['total_returned']) }}</strong></span>
+                                <span class="ms-1">Prog: <strong class="text-primary font-monospace">{{ number_format($card['total_progress'] ?? 0) }}</strong></span>
+                                <span class="ms-1">Wait: <strong class="text-warning font-monospace">{{ number_format($card['total_waiting'] ?? 0) }}</strong></span>
                             </div>
                             <div class="progress mt-1" style="height: 3px;">
                                 <div class="progress-bar bg-success" role="progressbar" style="width: {{ $card['progress_pct'] }}%" aria-valuenow="{{ $card['progress_pct'] }}" aria-valuemin="0" aria-valuemax="100"></div>
