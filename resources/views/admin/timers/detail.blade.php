@@ -241,6 +241,9 @@
                         </div>
                     </div>
                     <div class="d-flex gap-2">
+                        <a href="{{ route('admin.timers.export-excel', $event->id) }}" class="btn btn-sm btn-success shadow-sm fw-bold" id="btnExportTimerExcel" title="Download Excel Timer Lengkap Sesuai Filter">
+                            <i class="fas fa-file-excel me-1"></i> Export Excel
+                        </a>
                         <button type="button" class="btn btn-sm btn-outline-secondary" id="btnRefreshTable">
                             <i class="fas fa-sync-alt me-1"></i> Refresh Data
                         </button>
@@ -327,6 +330,40 @@
 <script>
 $(document).ready(function() {
     let selectedAreaNo = null;
+
+    function updateExportTimerUrl() {
+        let baseUrl = "{{ route('admin.timers.export-excel', $event->id) }}";
+        let params = new URLSearchParams();
+
+        if (selectedAreaNo !== null && selectedAreaNo !== '') {
+            params.append('area_no', selectedAreaNo);
+        }
+
+        const filterCourier = $('#filterCourier').val();
+        if (filterCourier) params.append('filter_courier', filterCourier);
+
+        const filterCount = $('#filterCount').val();
+        if (filterCount) params.append('filter_count', filterCount);
+
+        const filterMethod = $('#filterMethod').val();
+        if (filterMethod) params.append('filter_method', filterMethod);
+
+        const filterReturn = $('#filterReturn').val();
+        if (filterReturn) params.append('filter_return', filterReturn);
+
+        const queryString = params.toString();
+        if (queryString) {
+            baseUrl += '?' + queryString;
+        }
+
+        let labelSuffix = '';
+        if (selectedAreaNo !== null && selectedAreaNo !== '') {
+            labelSuffix = ' (Area ' + selectedAreaNo + ')';
+        }
+
+        $('#btnExportTimerExcel').html('<i class="fas fa-file-excel me-1"></i> Export Excel' + labelSuffix);
+        $('#btnExportTimerExcel').attr('href', baseUrl);
+    }
 
     function buildTimerDataUrl() {
         let url = "{{ route('admin.timers.data', $event->id) }}";
@@ -477,6 +514,7 @@ $(document).ready(function() {
         }
 
         table.ajax.url(buildTimerDataUrl()).load();
+        updateExportTimerUrl();
     });
 
     // Reset Filter Area
@@ -486,10 +524,12 @@ $(document).ready(function() {
         $('#activeAreaBadge').addClass('d-none');
         $(this).addClass('d-none');
         table.ajax.url(buildTimerDataUrl()).load();
+        updateExportTimerUrl();
     });
 
     // Filter Dropdown Proses (Kurir, Hitung, Metode, Return)
     $('#filterCourier, #filterCount, #filterMethod, #filterReturn').on('change', function() {
+        updateExportTimerUrl();
         table.draw();
     });
 
@@ -499,6 +539,7 @@ $(document).ready(function() {
         $('#filterCount').val('');
         $('#filterMethod').val('');
         $('#filterReturn').val('');
+        updateExportTimerUrl();
         table.draw();
     });
 });

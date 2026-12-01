@@ -160,6 +160,7 @@ Route::middleware('auth:admin')->group(function () {
     Route::get('/admin/timers',                                  [SoTimerController::class, 'index'])->name('admin.timers.index');
     Route::get('/admin/timers/{id}',                             [SoTimerController::class, 'showEventTimer'])->name('admin.timers.show');
     Route::get('/admin/timers/{id}/data',                        [SoTimerController::class, 'timerData'])->name('admin.timers.data');
+    Route::get('/admin/timers/{id}/export-excel',                [SoTimerController::class, 'exportTimerExcel'])->name('admin.timers.export-excel');
 
     // ── Modul Data Analisis SO (Grafik, Bottleneck, Produktivitas) ──
     Route::get('/admin/analytics/charts/{id?}',                  [SoAnalyticsController::class, 'charts'])->name('admin.analytics.charts');
