@@ -169,7 +169,24 @@
                             </a>
                         </li>
                         
-                        
+                        <li class="nav-item <?php echo e(request()->routeIs('admin.analytics.charts') ? 'active' : ''); ?>">
+                            <a href="<?php echo e(route('admin.analytics.charts')); ?>">
+                                <i class="fas fa-chart-line"></i>
+                                <p>Grafik Analisis SO</p>
+                            </a>
+                        </li>
+                        <li class="nav-item <?php echo e(request()->routeIs('admin.analytics.bottleneck*') ? 'active' : ''); ?>">
+                            <a href="<?php echo e(route('admin.analytics.bottleneck')); ?>">
+                                <i class="fas fa-hourglass-half"></i>
+                                <p>Analisis Bottleneck</p>
+                            </a>
+                        </li>
+                        <li class="nav-item <?php echo e(request()->routeIs('admin.analytics.productivity*') ? 'active' : ''); ?>">
+                            <a href="<?php echo e(route('admin.analytics.productivity')); ?>">
+                                <i class="fas fa-user-check"></i>
+                                <p>Kinerja & Produktivitas</p>
+                            </a>
+                        </li>
                         
                         <li class="nav-item <?php echo e(request()->routeIs('admin.scales.*') ? 'active' : ''); ?>">
                             <a href="<?php echo e(route('admin.scales.index')); ?>">

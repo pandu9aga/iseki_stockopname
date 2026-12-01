@@ -295,4 +295,3 @@ class SoItem extends Model
                 ->exists();
     }
 }
-
